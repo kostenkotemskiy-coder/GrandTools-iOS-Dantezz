@@ -1,0 +1,72 @@
+
+name: GrandTools iOS Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Extract source ZIP
+        run: |
+          ZIP_FILE=$(find . -maxdepth 3 -type f -iname "*.zip" | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ZIP archive not found"
+            exit 1
+          fi
+          unzip -q "$ZIP_FILE" -d extracted
+
+      - name: Find Xcode project
+        run: |
+          PROJECT=$(find . -type d -name "*.xcodeproj" | head -n 1)
+          if [ -z "$PROJECT" ]; then
+            echo "Xcode project not found"
+            exit 1
+          fi
+          echo "PROJECT=$PROJECT" >> $GITHUB_ENV
+
+      - name: Find build scheme
+        run: |
+          SCHEME=$(xcodebuild -list -project "$PROJECT" 2>/dev/null | awk '/Schemes:/{flag=1;next} flag && NF {gsub(/^[ \t]+/,""); print; exit}')
+          if [ -z "$SCHEME" ]; then
+            echo "Build scheme not found"
+            exit 1
+          fi
+          echo "SCHEME=$SCHEME" >> $GITHUB_ENV
+
+      - name: Build iOS app
+        run: |
+          xcodebuild \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" -print -quit)
+          if [ -z "$APP" ]; then
+            echo "App build not found"
+            exit 1
+          fi
+          mkdir -p package/Payload
+          cp -R "$APP" package/Payload/
+          cd package
+          zip -r ../GrandTools-unsigned.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: GrandTools-unsigned-IPA
+          path: GrandTools-unsigned.ipa
